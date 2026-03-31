@@ -1,0 +1,671 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>춘식이 관찰일기</title>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Gaegu:wght@300;400;700&display=swap');
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      width: 100vw; height: 100vh; overflow: hidden;
+      font-family: 'Gaegu', cursive, sans-serif;
+      background: #f5f5f0;
+    }
+    canvas { display: block; cursor: pointer; }
+
+    /* Click ripple */
+    .click-ripple {
+      position: fixed; pointer-events: none; z-index: 100;
+      width: 30px; height: 30px; border-radius: 50%;
+      border: 2px solid rgba(244, 180, 100, 0.7);
+      animation: ripple-out 0.6s ease-out forwards;
+    }
+    @keyframes ripple-out {
+      0% { transform: translate(-50%,-50%) scale(0); opacity: 1; }
+      100% { transform: translate(-50%,-50%) scale(2.5); opacity: 0; }
+    }
+
+    /* Loading overlay */
+    #loading {
+      position: fixed; inset: 0; z-index: 999;
+      background: #f5f5f0; display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      transition: opacity 0.5s;
+    }
+    #loading.hidden { opacity: 0; pointer-events: none; }
+    #loading h1 { font-size: 28px; color: #888; margin-bottom: 16px; }
+    #loading .bar { width: 200px; height: 6px; background: #ddd; border-radius: 3px; overflow: hidden; }
+    #loading .bar-fill { height: 100%; background: #E8C44A; width: 0%; transition: width 0.3s; border-radius: 3px; }
+    #loading p { margin-top: 12px; color: #aaa; font-size: 16px; }
+  </style>
+</head>
+<body>
+
+<div id="loading">
+  <h1>춘식이 관찰일기</h1>
+  <div class="bar"><div class="bar-fill" id="bar-fill"></div></div>
+  <p id="load-text">로딩중...</p>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+// ===================== SCENE SETUP =====================
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xf5f5f0);
+
+const camera = new THREE.OrthographicCamera(
+  -10, 10, 7.5, -7.5, 0.1, 200
+);
+camera.position.set(12, 18, 24);
+camera.lookAt(0, 0, 0);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.2;
+document.body.appendChild(renderer.domElement);
+
+// ===================== LIGHTING =====================
+const ambientLight = new THREE.AmbientLight(0xffffff, 0.8);
+scene.add(ambientLight);
+
+const dirLight = new THREE.DirectionalLight(0xfff5e6, 1.5);
+dirLight.position.set(5, 15, 10);
+dirLight.castShadow = true;
+dirLight.shadow.mapSize.set(2048, 2048);
+dirLight.shadow.camera.near = 0.5;
+dirLight.shadow.camera.far = 50;
+dirLight.shadow.camera.left = -15;
+dirLight.shadow.camera.right = 15;
+dirLight.shadow.camera.top = 15;
+dirLight.shadow.camera.bottom = -15;
+dirLight.shadow.bias = -0.001;
+scene.add(dirLight);
+
+const fillLight = new THREE.DirectionalLight(0xc8d8ff, 0.4);
+fillLight.position.set(-5, 8, -5);
+scene.add(fillLight);
+
+// ===================== GROUND (notebook grid) =====================
+function createNotebookGround() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024;
+  canvas.height = 1024;
+  const ctx = canvas.getContext('2d');
+
+  // Paper background
+  ctx.fillStyle = '#f2f1ec';
+  ctx.fillRect(0, 0, 1024, 1024);
+
+  // Grid lines
+  const gridSize = 32;
+  ctx.strokeStyle = 'rgba(190, 190, 185, 0.35)';
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= 1024; i += gridSize) {
+    ctx.beginPath();
+    ctx.moveTo(i, 0); ctx.lineTo(i, 1024);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, i); ctx.lineTo(1024, i);
+    ctx.stroke();
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(4, 4);
+  texture.colorSpace = THREE.SRGBColorSpace;
+
+  const geo = new THREE.PlaneGeometry(40, 40);
+  const mat = new THREE.MeshStandardMaterial({
+    map: texture,
+    roughness: 0.9,
+    metalness: 0.0,
+  });
+  const ground = new THREE.Mesh(geo, mat);
+  ground.rotation.x = -Math.PI / 2;
+  ground.receiveShadow = true;
+  ground.name = 'ground';
+  return ground;
+}
+
+const ground = createNotebookGround();
+scene.add(ground);
+
+// ===================== DECORATIVE DOODLES (3D text sprites) =====================
+function createDoodleSprite(text, fontSize, color, x, y, z, scale = 1) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, 512, 256);
+  ctx.font = `${fontSize}px Gaegu, cursive, sans-serif`;
+  ctx.fillStyle = color;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, 256, 128);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+  const sprite = new THREE.Sprite(mat);
+  sprite.position.set(x, y, z);
+  sprite.scale.set(4 * scale, 2 * scale, 1);
+  return sprite;
+}
+
+// Cat face doodle
+function createCatDoodle(x, y, z) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, 256, 256);
+  ctx.strokeStyle = '#b0b8d4';
+  ctx.lineWidth = 3;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  // Head
+  ctx.beginPath(); ctx.ellipse(128, 140, 80, 65, 0, 0, Math.PI * 2); ctx.stroke();
+  // Ears
+  ctx.beginPath(); ctx.moveTo(60, 95); ctx.lineTo(45, 40); ctx.lineTo(85, 80); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(196, 95); ctx.lineTo(211, 40); ctx.lineTo(171, 80); ctx.stroke();
+  // Eyes (happy)
+  ctx.beginPath(); ctx.arc(100, 130, 12, Math.PI, 0); ctx.stroke();
+  ctx.beginPath(); ctx.arc(156, 130, 12, Math.PI, 0); ctx.stroke();
+  // Nose
+  ctx.fillStyle = '#b0b8d4';
+  ctx.beginPath(); ctx.arc(128, 148, 5, 0, Math.PI * 2); ctx.fill();
+  // Mouth
+  ctx.beginPath(); ctx.moveTo(128, 153); ctx.quadraticCurveTo(112, 170, 105, 162); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(128, 153); ctx.quadraticCurveTo(144, 170, 151, 162); ctx.stroke();
+  // Whiskers
+  ctx.beginPath(); ctx.moveTo(100, 150); ctx.lineTo(50, 140); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(100, 155); ctx.lineTo(52, 158); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(156, 150); ctx.lineTo(206, 140); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(156, 155); ctx.lineTo(204, 158); ctx.stroke();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false, opacity: 0.6 });
+  const sprite = new THREE.Sprite(mat);
+  sprite.position.set(x, y, z);
+  sprite.scale.set(3.5, 3.5, 1);
+  return sprite;
+}
+
+// Star doodle
+function createStar(x, y, z, color, size = 0.4) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64; canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  const cx = 32, cy = 32;
+  for (let i = 0; i < 4; i++) {
+    const angle = (i / 4) * Math.PI * 2 - Math.PI / 2;
+    const ox = Math.cos(angle) * 28;
+    const oy = Math.sin(angle) * 28;
+    ctx.lineTo(cx + ox, cy + oy);
+    const midAngle = angle + Math.PI / 4;
+    const mx = Math.cos(midAngle) * 8;
+    const my = Math.sin(midAngle) * 8;
+    ctx.lineTo(cx + mx, cy + my);
+  }
+  ctx.closePath(); ctx.fill();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+  const sprite = new THREE.Sprite(mat);
+  sprite.position.set(x, y, z);
+  sprite.scale.set(size, size, 1);
+  return sprite;
+}
+
+// Calendar doodle
+function createCalendar(x, y, z) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128; canvas.height = 160;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, 128, 160);
+  ctx.strokeStyle = '#bbb'; ctx.lineWidth = 2; ctx.lineCap = 'round';
+  ctx.strokeRect(10, 20, 108, 120);
+  ctx.beginPath(); ctx.moveTo(10, 55); ctx.lineTo(118, 55); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(38, 8); ctx.lineTo(38, 32); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(88, 8); ctx.lineTo(88, 32); ctx.stroke();
+  ctx.font = '48px Gaegu, cursive'; ctx.fillStyle = '#888'; ctx.textAlign = 'center';
+  ctx.fillText('21', 64, 105);
+  ctx.font = 'bold 22px Gaegu, cursive'; ctx.fillStyle = '#c8a060';
+  ctx.fillText('JULY', 64, 138);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false, opacity: 0.7 });
+  const sprite = new THREE.Sprite(mat);
+  sprite.position.set(x, y, z);
+  sprite.scale.set(2, 2.5, 1);
+  return sprite;
+}
+
+// Add decorations
+scene.add(createCatDoodle(4, 0.02, -6));
+scene.add(createDoodleSprite('먹쟁이 고양이 선배님 !', 36, '#888888', 8, 0.02, -5, 0.7));
+scene.add(createCalendar(8, 0.02, 8));
+scene.add(createDoodleSprite('우리가 가족이 된 날.', 28, '#888888', 11, 0.02, 9, 0.5));
+scene.add(createStar(-4, 0.02, -7, '#9b7cc8', 0.6));
+scene.add(createStar(-5.5, 0.02, -5.5, '#7b8cc8', 0.3));
+scene.add(createStar(2, 0.02, -9, '#7b8cc8', 0.25));
+scene.add(createStar(4, 0.02, -10, '#9b7cc8', 0.2));
+scene.add(createStar(9, 0.02, 6, '#6aaa6a', 0.25));
+scene.add(createStar(6, 0.02, 9.5, '#7b8cc8', 0.2));
+scene.add(createStar(10, 0.02, 7.5, '#c8a060', 0.22));
+
+// ===================== CHARACTER LOADING =====================
+const loader = new GLTFLoader();
+const loadingBar = document.getElementById('bar-fill');
+const loadText = document.getElementById('load-text');
+
+let chunsikModel = null;
+let mixer = null;
+let runAction = null;
+let idleAction = null;
+let currentAction = null;
+
+const CHUNSIK_GLB = './assets/chunsik.glb';
+const RUN_GLB = './assets/Run.glb';
+const IDLE_GLB = './assets/Idle_01.glb';
+const IDLE2_GLB = './assets/Idle_02.glb';
+const DANCE_GLB = './assets/Dance.glb';
+const SURPRISE_GLB = './assets/Surprise.glb';
+
+let loadedCount = 0;
+const totalLoads = 4;
+
+function updateLoading() {
+  loadedCount++;
+  const pct = Math.round((loadedCount / totalLoads) * 100);
+  loadingBar.style.width = pct + '%';
+  loadText.textContent = `${pct}%`;
+  if (loadedCount >= totalLoads) {
+    setTimeout(() => {
+      document.getElementById('loading').classList.add('hidden');
+    }, 300);
+  }
+}
+
+// Load model
+const modelPromise = new Promise((resolve) => {
+  loader.load(CHUNSIK_GLB, (gltf) => {
+    chunsikModel = gltf.scene;
+    chunsikModel.position.set(0, 0, 0);
+
+    // Measure model and scale to ~2 units tall
+    const box = new THREE.Box3().setFromObject(chunsikModel);
+    const size = new THREE.Vector3();
+    box.getSize(size);
+    const desiredHeight = 2.0;
+    const scaleFactor = desiredHeight / size.y;
+    chunsikModel.scale.set(scaleFactor, scaleFactor, scaleFactor);
+    console.log(`Model size: ${size.x.toFixed(3)}, ${size.y.toFixed(3)}, ${size.z.toFixed(3)}, scale: ${scaleFactor.toFixed(3)}`);
+
+    // Recompute box after scale and shift to sit on ground
+    const box2 = new THREE.Box3().setFromObject(chunsikModel);
+    chunsikModel.position.y = -box2.min.y;
+
+    // Load chunsik texture and apply
+    const texLoader = new THREE.TextureLoader();
+    const chunsikTex = texLoader.load('./assets/chunsik_01.png');
+    chunsikTex.colorSpace = THREE.SRGBColorSpace;
+    chunsikTex.flipY = false; // GLB uses non-flipped UVs
+
+    chunsikModel.traverse((child) => {
+      if (child.isMesh) {
+        child.castShadow = true;
+        child.receiveShadow = true;
+        // Apply extracted texture - brighten to match original PlayCanvas look
+        child.material = new THREE.MeshStandardMaterial({
+          map: chunsikTex,
+          color: 0xffffff,
+          metalness: 0.0,
+          roughness: 0.55,
+          side: THREE.DoubleSide,
+          envMapIntensity: 0.3,
+        });
+        child.material.needsUpdate = true;
+      }
+    });
+
+    mixer = new THREE.AnimationMixer(chunsikModel);
+
+    // Load animations if model has them
+    if (gltf.animations.length > 0) {
+      idleAction = mixer.clipAction(gltf.animations[0]);
+    }
+
+    scene.add(chunsikModel);
+    updateLoading();
+    resolve();
+  }, (xhr) => {
+    if (xhr.total) {
+      const p = Math.round((xhr.loaded / xhr.total) * 25);
+      loadingBar.style.width = p + '%';
+    }
+  });
+});
+
+// Load Run animation
+const runPromise = new Promise((resolve) => {
+  loader.load(RUN_GLB, (gltf) => {
+    if (gltf.animations.length > 0 && mixer) {
+      runAction = mixer.clipAction(gltf.animations[0]);
+    }
+    updateLoading();
+    resolve();
+  }, undefined, () => { updateLoading(); resolve(); });
+});
+
+// Load Idle animation
+const idlePromise = new Promise((resolve) => {
+  loader.load(IDLE_GLB, (gltf) => {
+    if (gltf.animations.length > 0 && mixer) {
+      idleAction = mixer.clipAction(gltf.animations[0]);
+    }
+    updateLoading();
+    resolve();
+  }, undefined, () => { updateLoading(); resolve(); });
+});
+
+// Load Idle2 / Dance for fun
+const extraPromise = new Promise((resolve) => {
+  loader.load(DANCE_GLB, (gltf) => {
+    if (gltf.animations.length > 0 && mixer) {
+      // Store for later use
+      window.danceAction = mixer.clipAction(gltf.animations[0]);
+    }
+    updateLoading();
+    resolve();
+  }, undefined, () => { updateLoading(); resolve(); });
+});
+
+// Wait for all loads
+Promise.all([modelPromise, runPromise, idlePromise, extraPromise]).then(() => {
+  // Start idle animation
+  if (idleAction) {
+    idleAction.play();
+    currentAction = idleAction;
+  }
+});
+
+// ===================== MOVEMENT SYSTEM =====================
+const raycaster = new THREE.Raycaster();
+const mouse = new THREE.Vector2();
+const targetPos = new THREE.Vector3();
+let isMoving = false;
+let mouseIsDown = false;
+const playerSpeed = 5;
+
+// Smooth rotation
+const targetQuaternion = new THREE.Quaternion();
+const rotationSpeed = 8; // slerp speed
+
+function switchAction(newAction) {
+  if (!newAction || currentAction === newAction) return;
+  if (currentAction) {
+    currentAction.fadeOut(0.2);
+  }
+  newAction.reset().fadeIn(0.2).play();
+  currentAction = newAction;
+}
+
+function doRaycast(clientX, clientY) {
+  mouse.x = (clientX / window.innerWidth) * 2 - 1;
+  mouse.y = -(clientY / window.innerHeight) * 2 + 1;
+
+  raycaster.setFromCamera(mouse, camera);
+  const intersects = raycaster.intersectObject(ground);
+
+  if (intersects.length > 0) {
+    const point = intersects[0].point;
+    // Clamp to ground bounds
+    point.x = THREE.MathUtils.clamp(point.x, -18, 18);
+    point.z = THREE.MathUtils.clamp(point.z, -18, 18);
+    point.y = 0;
+    targetPos.copy(point);
+    return true;
+  }
+  return false;
+}
+
+function startMoving() {
+  if (!isMoving) {
+    isMoving = true;
+    switchAction(runAction);
+  }
+}
+
+function stopMoving() {
+  if (isMoving) {
+    isMoving = false;
+    switchAction(idleAction);
+  }
+}
+
+// ===================== INPUT HANDLERS =====================
+renderer.domElement.addEventListener('mousedown', (e) => {
+  if (e.button !== 0) return;
+  mouseIsDown = true;
+  if (doRaycast(e.clientX, e.clientY)) {
+    startMoving();
+    showClickRipple(e.clientX, e.clientY);
+  }
+});
+
+renderer.domElement.addEventListener('mousemove', (e) => {
+  if (mouseIsDown) {
+    doRaycast(e.clientX, e.clientY);
+  }
+});
+
+renderer.domElement.addEventListener('mouseup', () => {
+  mouseIsDown = false;
+});
+
+// Touch support
+renderer.domElement.addEventListener('touchstart', (e) => {
+  mouseIsDown = true;
+  const t = e.touches[0];
+  if (doRaycast(t.clientX, t.clientY)) {
+    startMoving();
+    showClickRipple(t.clientX, t.clientY);
+  }
+  e.preventDefault();
+}, { passive: false });
+
+renderer.domElement.addEventListener('touchmove', (e) => {
+  if (mouseIsDown) {
+    const t = e.touches[0];
+    doRaycast(t.clientX, t.clientY);
+  }
+  e.preventDefault();
+}, { passive: false });
+
+renderer.domElement.addEventListener('touchend', () => {
+  mouseIsDown = false;
+});
+
+// Click ripple effect
+function showClickRipple(x, y) {
+  const el = document.createElement('div');
+  el.className = 'click-ripple';
+  el.style.left = x + 'px';
+  el.style.top = y + 'px';
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), 600);
+}
+
+// ===================== SHADOW ON GROUND =====================
+let shadowMesh = null;
+function createCharacterShadow() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64; canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  const grad = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grad.addColorStop(0, 'rgba(0,0,0,0.2)');
+  grad.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 64, 64);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false });
+  const geo = new THREE.PlaneGeometry(1.5, 1.5);
+  shadowMesh = new THREE.Mesh(geo, mat);
+  shadowMesh.rotation.x = -Math.PI / 2;
+  shadowMesh.position.y = 0.01;
+  scene.add(shadowMesh);
+}
+createCharacterShadow();
+
+// ===================== FOOTPRINTS =====================
+const footprints = [];
+function addFootprint(x, z) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 16; canvas.height = 16;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = 'rgba(180, 160, 120, 0.25)';
+  ctx.beginPath(); ctx.ellipse(8, 8, 5, 7, 0, 0, Math.PI * 2); ctx.fill();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, opacity: 0.4 });
+  const geo = new THREE.PlaneGeometry(0.2, 0.25);
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.position.set(x, 0.005, z);
+  scene.add(mesh);
+  footprints.push({ mesh, time: 0 });
+}
+
+let footprintTimer = 0;
+const footprintInterval = 0.15;
+
+// ===================== CAMERA FOLLOW =====================
+const cameraOffset = new THREE.Vector3(12, 18, 24);
+const cameraLookOffset = new THREE.Vector3(0, 0.5, 0);
+
+function updateCamera() {
+  if (!chunsikModel) return;
+  const playerPos = chunsikModel.position;
+  const desiredPos = new THREE.Vector3().addVectors(playerPos, cameraOffset);
+  camera.position.lerp(desiredPos, 0.05);
+
+  const lookTarget = new THREE.Vector3().addVectors(playerPos, cameraLookOffset);
+  camera.lookAt(lookTarget);
+}
+
+// ===================== RESIZE =====================
+function onResize() {
+  const aspect = window.innerWidth / window.innerHeight;
+  const frustumSize = 10;
+  camera.left = -frustumSize * aspect;
+  camera.right = frustumSize * aspect;
+  camera.top = frustumSize;
+  camera.bottom = -frustumSize;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+}
+window.addEventListener('resize', onResize);
+onResize();
+
+// ===================== ANIMATION LOOP =====================
+const clock = new THREE.Clock();
+const tempVec = new THREE.Vector3();
+const lookTarget = new THREE.Vector3();
+
+function animate() {
+  requestAnimationFrame(animate);
+  const delta = Math.min(clock.getDelta(), 0.05);
+
+  if (mixer) mixer.update(delta);
+
+  if (chunsikModel) {
+    // Move toward target
+    const pos = chunsikModel.position;
+    const dir = tempVec.subVectors(targetPos, pos);
+    dir.y = 0;
+    const dist = dir.length();
+
+    if (dist > 0.1) {
+      // Calculate direction and move
+      dir.normalize();
+      const moveStep = Math.min(playerSpeed * delta, dist);
+      pos.x += dir.x * moveStep;
+      pos.z += dir.z * moveStep;
+
+      // Smooth rotation toward movement direction using quaternion slerp
+      lookTarget.set(pos.x + dir.x, 0, pos.z + dir.z);
+      const lookMatrix = new THREE.Matrix4();
+      lookMatrix.lookAt(pos, lookTarget, new THREE.Vector3(0, 1, 0));
+      targetQuaternion.setFromRotationMatrix(lookMatrix);
+      chunsikModel.quaternion.slerp(targetQuaternion, rotationSpeed * delta);
+
+      if (!isMoving) startMoving();
+
+      // Footprints
+      footprintTimer += delta;
+      if (footprintTimer >= footprintInterval) {
+        const side = (Math.random() - 0.5) * 0.3;
+        addFootprint(
+          pos.x + dir.z * side,
+          pos.z - dir.x * side
+        );
+        footprintTimer = 0;
+      }
+    } else if (isMoving && !mouseIsDown) {
+      stopMoving();
+    }
+
+    // Update shadow position
+    if (shadowMesh) {
+      shadowMesh.position.x = pos.x;
+      shadowMesh.position.z = pos.z;
+    }
+  }
+
+  // Fade footprints
+  for (let i = footprints.length - 1; i >= 0; i--) {
+    footprints[i].time += delta;
+    const fp = footprints[i];
+    fp.mesh.material.opacity = Math.max(0, 0.4 - fp.time * 0.2);
+    if (fp.time > 2) {
+      scene.remove(fp.mesh);
+      fp.mesh.geometry.dispose();
+      fp.mesh.material.dispose();
+      footprints.splice(i, 1);
+    }
+  }
+
+  updateCamera();
+  renderer.render(scene, camera);
+}
+
+animate();
+</script>
+</body>
+</html>
