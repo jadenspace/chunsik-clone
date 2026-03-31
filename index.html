@@ -278,6 +278,14 @@ scene.add(createStar(9, 0.02, 6, '#6aaa6a', 0.25));
 scene.add(createStar(6, 0.02, 9.5, '#7b8cc8', 0.2));
 scene.add(createStar(10, 0.02, 7.5, '#c8a060', 0.22));
 
+// ===================== DEBUG: TARGET MARKER =====================
+const targetMarker = new THREE.Mesh(
+  new THREE.SphereGeometry(0.3, 16, 16),
+  new THREE.MeshBasicMaterial({ color: 0xff4444, transparent: true, opacity: 0.6 })
+);
+targetMarker.visible = false;
+scene.add(targetMarker);
+
 // ===================== CHARACTER LOADING =====================
 const loader = new GLTFLoader();
 const loadingBar = document.getElementById('bar-fill');
@@ -317,14 +325,14 @@ const modelPromise = new Promise((resolve) => {
     chunsikModel = gltf.scene;
     chunsikModel.position.set(0, 0, 0);
 
-    // Measure model and scale to ~2 units tall
+    // Measure model and scale to ~3 units tall for better visibility
     const box = new THREE.Box3().setFromObject(chunsikModel);
     const size = new THREE.Vector3();
     box.getSize(size);
-    const desiredHeight = 2.0;
+    const desiredHeight = 3.0; // Increased from 2.0
     const scaleFactor = desiredHeight / size.y;
     chunsikModel.scale.set(scaleFactor, scaleFactor, scaleFactor);
-    console.log(`Model size: ${size.x.toFixed(3)}, ${size.y.toFixed(3)}, ${size.z.toFixed(3)}, scale: ${scaleFactor.toFixed(3)}`);
+    console.log(`[DEBUG] Model loaded. Size: ${size.x.toFixed(3)}, ${size.y.toFixed(3)}, ${size.z.toFixed(3)}, Scale: ${scaleFactor.toFixed(3)}`);
 
     // Recompute box after scale and shift to sit on ground
     const box2 = new THREE.Box3().setFromObject(chunsikModel);
@@ -376,6 +384,7 @@ const runPromise = new Promise((resolve) => {
   loader.load(RUN_GLB, (gltf) => {
     if (gltf.animations.length > 0 && mixer) {
       runAction = mixer.clipAction(gltf.animations[0]);
+      console.log("[DEBUG] Run animation loaded");
     }
     updateLoading();
     resolve();
@@ -387,6 +396,7 @@ const idlePromise = new Promise((resolve) => {
   loader.load(IDLE_GLB, (gltf) => {
     if (gltf.animations.length > 0 && mixer) {
       idleAction = mixer.clipAction(gltf.animations[0]);
+      console.log("[DEBUG] Idle animation loaded");
     }
     updateLoading();
     resolve();
@@ -444,13 +454,19 @@ function doRaycast(clientX, clientY) {
 
   if (intersects.length > 0) {
     const point = intersects[0].point;
+    console.log(`[DEBUG] Raycast hit at: ${point.x.toFixed(2)}, ${point.z.toFixed(2)}`);
     // Clamp to ground bounds
     point.x = THREE.MathUtils.clamp(point.x, -18, 18);
     point.z = THREE.MathUtils.clamp(point.z, -18, 18);
     point.y = 0;
     targetPos.copy(point);
+    
+    // Update marker - position slightly above ground to avoid Z-fighting
+    targetMarker.position.set(point.x, 0.1, point.z);
+    targetMarker.visible = true;
     return true;
   }
+  console.log("[DEBUG] Raycast missed the ground");
   return false;
 }
 
@@ -573,7 +589,7 @@ function updateCamera() {
   if (!chunsikModel) return;
   const playerPos = chunsikModel.position;
   const desiredPos = new THREE.Vector3().addVectors(playerPos, cameraOffset);
-  camera.position.lerp(desiredPos, 0.05);
+  camera.position.lerp(desiredPos, 0.03); // Smoother follow (0.05 -> 0.03)
 
   const lookTarget = new THREE.Vector3().addVectors(playerPos, cameraLookOffset);
   camera.lookAt(lookTarget);
@@ -582,7 +598,7 @@ function updateCamera() {
 // ===================== RESIZE =====================
 function onResize() {
   const aspect = window.innerWidth / window.innerHeight;
-  const frustumSize = 10;
+  const frustumSize = 6; // Reduced from 10 to zoom in
   camera.left = -frustumSize * aspect;
   camera.right = frustumSize * aspect;
   camera.top = frustumSize;
@@ -619,7 +635,10 @@ function animate() {
       pos.z += dir.z * moveStep;
 
       // Smooth rotation toward movement direction using quaternion slerp
-      lookTarget.set(pos.x + dir.x, 0, pos.z + dir.z);
+      // Keep Y constant to prevent tilting forward
+      // FIXED: Character model front is facing opposite to Three.js default lookAt.
+      // Pointing lookAt to (pos - dir) makes the front face (pos + dir).
+      lookTarget.set(pos.x - dir.x, pos.y, pos.z - dir.z);
       const lookMatrix = new THREE.Matrix4();
       lookMatrix.lookAt(pos, lookTarget, new THREE.Vector3(0, 1, 0));
       targetQuaternion.setFromRotationMatrix(lookMatrix);
@@ -639,6 +658,7 @@ function animate() {
       }
     } else if (isMoving && !mouseIsDown) {
       stopMoving();
+      targetMarker.visible = false; // Hide marker when arrived
     }
 
     // Update shadow position
